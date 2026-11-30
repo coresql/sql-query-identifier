@@ -93,6 +93,7 @@ export type StatementType =
   | 'GRANT'
   | 'REVOKE'
   | 'EXPLAIN'
+  | 'EXPLAIN_ANALYZE'
   | 'DESCRIBE'
   | 'USE'
   | 'COPY'
