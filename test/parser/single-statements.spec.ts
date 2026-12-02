@@ -803,6 +803,13 @@ describe('parser', () => {
       expect(actual.body[0].executionType).to.eql('INFORMATION');
     });
 
+    it('should parse "EXPLAIN ANALYZE" statement as EXPLAIN_ANALYZE', () => {
+      const actual = parse('EXPLAIN ANALYZE DELETE FROM t;', true, 'psql');
+      expect(actual.body.length).to.eql(1);
+      expect(actual.body[0].type).to.eql('EXPLAIN_ANALYZE');
+      expect(actual.body[0].executionType).to.eql('MODIFICATION');
+    });
+
     it('should parse psql "COPY" statement', () => {
       const actual = parse("COPY t FROM '/tmp/x.csv';", true, 'psql');
       expect(actual.body.length).to.eql(1);

@@ -99,6 +99,7 @@ export const EXECUTION_TYPES: Record<StatementType, ExecutionType> = {
   GRANT: 'MODIFICATION',
   REVOKE: 'MODIFICATION',
   EXPLAIN: 'INFORMATION',
+  EXPLAIN_ANALYZE: 'MODIFICATION',
   DESCRIBE: 'INFORMATION',
   USE: 'INFORMATION',
   COPY: 'MODIFICATION',
@@ -447,6 +448,9 @@ function createStatementParserByToken(
       case 'REVOKE':
         return createRevokeStatementParser(options);
       case 'EXPLAIN':
+        if (nextToken.value.toUpperCase() === 'ANALYZE') {
+          return createExplainAnalyzeStatementParser(options);
+        }
         return createExplainStatementParser(options);
       case 'DESCRIBE':
       case 'DESC':
@@ -813,6 +817,10 @@ function createRevokeStatementParser(options: ParseOptions) {
 
 function createExplainStatementParser(options: ParseOptions) {
   return createSingleKeywordStatementParser(options, 'EXPLAIN', ['EXPLAIN']);
+}
+
+function createExplainAnalyzeStatementParser(options: ParseOptions) {
+  return createSingleKeywordStatementParser(options, 'EXPLAIN_ANALYZE', ['EXPLAIN']);
 }
 
 function createDescribeStatementParser(options: ParseOptions) {
