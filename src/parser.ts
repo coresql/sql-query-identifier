@@ -1033,6 +1033,11 @@ function stateMachineStatementParser(
   let openBlocks = 0;
   let parensDepth = 0;
 
+  // Tracks a PostgreSQL-style parenthesized EXPLAIN option list, e.g.
+  // `EXPLAIN (ANALYZE, BUFFERS) DELETE ...`. 0 = not seen yet, 1 = inside, 2 = done.
+  let explainOptionsState = 0;
+  let explainOptionsDepth = 0;
+
   const columnParser = new ColumnParser(dialect);
   const tableParser = new TableParser(dialect);
 
@@ -1227,6 +1232,39 @@ function stateMachineStatementParser(
         parensDepth === 0
       ) {
         sawFrom = true;
+      }
+
+      // `EXPLAIN (ANALYZE ...)` executes the statement just like `EXPLAIN ANALYZE ...`.
+      // The option list must directly follow the EXPLAIN keyword. ANALYZE may take a
+      // boolean argument, and `ANALYZE FALSE` / `OFF` / `0` turns it off.
+      if (statement.type === 'EXPLAIN' && explainOptionsState !== 2) {
+        if (explainOptionsState === 0) {
+          if (
+            token.value === '(' &&
+            prevNonWhitespaceToken?.type === 'keyword' &&
+            prevNonWhitespaceToken.value.toUpperCase() === 'EXPLAIN'
+          ) {
+            explainOptionsState = 1;
+            explainOptionsDepth = 1;
+          } else if (prevNonWhitespaceToken) {
+            explainOptionsState = 2;
+          }
+        } else if (token.value === '(') {
+          explainOptionsDepth++;
+        } else if (token.value === ')') {
+          explainOptionsDepth--;
+          if (explainOptionsDepth === 0) {
+            explainOptionsState = 2;
+          }
+        } else if (
+          explainOptionsDepth === 1 &&
+          token.value.toUpperCase() === 'ANALYZE' &&
+          !['FALSE', 'OFF', '0', "'FALSE'", "'OFF'", "'0'"].includes(nextToken.value.toUpperCase())
+        ) {
+          statement.type = 'EXPLAIN_ANALYZE';
+          statement.executionType = 'MODIFICATION';
+          explainOptionsState = 2;
+        }
       }
 
       if (statement.type && statement.start >= 0) {
