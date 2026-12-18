@@ -1017,6 +1017,14 @@ function createUnknownStatementParser(options: ParseOptions) {
   return stateMachineStatementParser(statement, steps, options);
 }
 
+// States for scanning a PostgreSQL-style parenthesized EXPLAIN option list:
+// EXPLAIN (ANALYZE, BUFFERS) DELETE ...
+const enum ExplainOptionsState {
+  NONE = 0, // Not seen yet, expecting '(' right after EXPLAIN
+  INSIDE_PARENS = 1, // Inside the option list, looking for ANALYZE
+  DONE = 2, // Option list finished, or there was none
+}
+
 function stateMachineStatementParser(
   statement: Statement,
   steps: Step[],
@@ -1032,6 +1040,9 @@ function stateMachineStatementParser(
 
   let openBlocks = 0;
   let parensDepth = 0;
+
+  let explainOptionsState = ExplainOptionsState.NONE;
+  let explainOptionsDepth = 0;
 
   const columnParser = new ColumnParser(dialect);
   const tableParser = new TableParser(dialect);
@@ -1227,6 +1238,39 @@ function stateMachineStatementParser(
         parensDepth === 0
       ) {
         sawFrom = true;
+      }
+
+      // `EXPLAIN (ANALYZE ...)` executes the statement just like `EXPLAIN ANALYZE ...`.
+      // The option list must directly follow the EXPLAIN keyword. ANALYZE may take a
+      // boolean argument, and `ANALYZE FALSE` / `OFF` / `0` turns it off.
+      if (statement.type === 'EXPLAIN' && explainOptionsState !== ExplainOptionsState.DONE) {
+        if (explainOptionsState === ExplainOptionsState.NONE) {
+          if (
+            token.value === '(' &&
+            prevNonWhitespaceToken?.type === 'keyword' &&
+            prevNonWhitespaceToken.value.toUpperCase() === 'EXPLAIN'
+          ) {
+            explainOptionsState = ExplainOptionsState.INSIDE_PARENS;
+            explainOptionsDepth = 1;
+          } else if (prevNonWhitespaceToken) {
+            explainOptionsState = ExplainOptionsState.DONE;
+          }
+        } else if (token.value === '(') {
+          explainOptionsDepth++;
+        } else if (token.value === ')') {
+          explainOptionsDepth--;
+          if (explainOptionsDepth === 0) {
+            explainOptionsState = ExplainOptionsState.DONE;
+          }
+        } else if (
+          explainOptionsDepth === 1 &&
+          token.value.toUpperCase() === 'ANALYZE' &&
+          !['FALSE', 'OFF', '0', "'FALSE'", "'OFF'", "'0'"].includes(nextToken.value.toUpperCase())
+        ) {
+          statement.type = 'EXPLAIN_ANALYZE';
+          statement.executionType = 'MODIFICATION';
+          explainOptionsState = ExplainOptionsState.DONE;
+        }
       }
 
       if (statement.type && statement.start >= 0) {

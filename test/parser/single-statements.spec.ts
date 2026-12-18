@@ -810,6 +810,66 @@ describe('parser', () => {
       expect(actual.body[0].executionType).to.eql('MODIFICATION');
     });
 
+    it('should parse "EXPLAIN (ANALYZE) DELETE FROM t;" as EXPLAIN_ANALYZE', () => {
+      const actual = parse('EXPLAIN (ANALYZE) DELETE FROM t;', true, 'psql');
+      expect(actual.body.length).to.eql(1);
+      expect(actual.body[0].type).to.eql('EXPLAIN_ANALYZE');
+      expect(actual.body[0].executionType).to.eql('MODIFICATION');
+    });
+
+    it('should parse "EXPLAIN (ANALYZE, BUFFERS) UPDATE t SET a = 1;" as EXPLAIN_ANALYZE', () => {
+      const actual = parse('EXPLAIN (ANALYZE, BUFFERS) UPDATE t SET a = 1;', true, 'psql');
+      expect(actual.body.length).to.eql(1);
+      expect(actual.body[0].type).to.eql('EXPLAIN_ANALYZE');
+      expect(actual.body[0].executionType).to.eql('MODIFICATION');
+    });
+
+    it('should parse "EXPLAIN (FORMAT JSON, analyze true) INSERT INTO t VALUES (1);" as EXPLAIN_ANALYZE', () => {
+      const actual = parse(
+        'EXPLAIN (FORMAT JSON, analyze true) INSERT INTO t VALUES (1);',
+        true,
+        'psql',
+      );
+      expect(actual.body.length).to.eql(1);
+      expect(actual.body[0].type).to.eql('EXPLAIN_ANALYZE');
+      expect(actual.body[0].executionType).to.eql('MODIFICATION');
+    });
+
+    it('should parse "EXPLAIN (ANALYZE ON) DELETE FROM t;" as EXPLAIN_ANALYZE', () => {
+      const actual = parse('EXPLAIN (ANALYZE ON) DELETE FROM t;', true, 'psql');
+      expect(actual.body.length).to.eql(1);
+      expect(actual.body[0].type).to.eql('EXPLAIN_ANALYZE');
+      expect(actual.body[0].executionType).to.eql('MODIFICATION');
+    });
+
+    it('should parse "EXPLAIN (ANALYZE FALSE) DELETE FROM t;" as EXPLAIN', () => {
+      const actual = parse('EXPLAIN (ANALYZE FALSE) DELETE FROM t;', true, 'psql');
+      expect(actual.body.length).to.eql(1);
+      expect(actual.body[0].type).to.eql('EXPLAIN');
+      expect(actual.body[0].executionType).to.eql('INFORMATION');
+    });
+
+    it('should parse "EXPLAIN (ANALYZE OFF, BUFFERS) DELETE FROM t;" as EXPLAIN', () => {
+      const actual = parse('EXPLAIN (ANALYZE OFF, BUFFERS) DELETE FROM t;', true, 'psql');
+      expect(actual.body.length).to.eql(1);
+      expect(actual.body[0].type).to.eql('EXPLAIN');
+      expect(actual.body[0].executionType).to.eql('INFORMATION');
+    });
+
+    it('should parse "EXPLAIN (FORMAT JSON) DELETE FROM t;" as EXPLAIN', () => {
+      const actual = parse('EXPLAIN (FORMAT JSON) DELETE FROM t;', true, 'psql');
+      expect(actual.body.length).to.eql(1);
+      expect(actual.body[0].type).to.eql('EXPLAIN');
+      expect(actual.body[0].executionType).to.eql('INFORMATION');
+    });
+
+    it('should parse "EXPLAIN SELECT * FROM (SELECT analyze FROM t) x;" as EXPLAIN', () => {
+      const actual = parse('EXPLAIN SELECT * FROM (SELECT analyze FROM t) x;', true, 'psql');
+      expect(actual.body.length).to.eql(1);
+      expect(actual.body[0].type).to.eql('EXPLAIN');
+      expect(actual.body[0].executionType).to.eql('INFORMATION');
+    });
+
     it('should parse psql "COPY" statement', () => {
       const actual = parse("COPY t FROM '/tmp/x.csv';", true, 'psql');
       expect(actual.body.length).to.eql(1);
