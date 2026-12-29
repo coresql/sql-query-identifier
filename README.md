@@ -105,6 +105,11 @@ Execution types allow to know what is the query behavior
 * `ANON_BLOCK: ` is for an anonymous block query which may contain multiple statements of unknown type (BigQuery and Oracle dialects only)
 * `UNKNOWN`: (only available if strict mode is disabled)
 
+The execution type describes what running the statement does, so it can differ from the usual one for its type:
+
+* `EXPLAIN ANALYZE` runs the statement it explains, so it is always a `MODIFICATION`, even for a `SELECT`
+* A `SELECT` with a CTE that writes, such as `WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d`, is a `MODIFICATION`
+
 ## Installation
 
 Install via npm:
