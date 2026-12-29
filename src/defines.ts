@@ -174,6 +174,8 @@ export interface Statement {
   limit?: boolean;
   offset?: boolean;
   isCte?: boolean;
+  /** A CTE of this statement writes, such as `WITH d AS (DELETE ...) SELECT ...`. */
+  cteModifies?: boolean;
 }
 
 export interface ConcreteStatement extends Statement {

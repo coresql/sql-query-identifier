@@ -863,6 +863,44 @@ describe('parser', () => {
       expect(actual.body[0].executionType).to.eql('INFORMATION');
     });
 
+    [
+      'EXPLAIN ANALYZE SELECT 1;',
+      'EXPLAIN (ANALYZE, BUFFERS) SELECT 1;',
+      'EXPLAIN ANALYZE (SELECT 1);',
+      'EXPLAIN ANALYSE DELETE FROM t;',
+      'EXPLAIN (ANALYSE) DELETE FROM t;',
+      'EXPLAIN /* plan */ ANALYZE DELETE FROM t;',
+      'EXPLAIN ANALYZE VERBOSE DELETE FROM t;',
+      'EXPLAIN ANALYZE FORMAT=TREE SELECT 1;',
+    ].forEach((sql) => {
+      it(`should identify "${sql}" as MODIFICATION`, () => {
+        const actual = parse(sql, false);
+        expect(actual.body.length).to.eql(1);
+        expect(actual.body[0].type).to.eql('EXPLAIN_ANALYZE');
+        expect(actual.body[0].executionType).to.eql('MODIFICATION');
+      });
+    });
+
+    [
+      {
+        sql: 'WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d;',
+        executionType: 'MODIFICATION',
+      },
+      {
+        sql: 'WITH a AS (SELECT 1), d AS MATERIALIZED (UPDATE t SET a = 1 RETURNING *) SELECT * FROM d;',
+        executionType: 'MODIFICATION',
+      },
+      { sql: 'WITH a AS (SELECT * FROM t FOR UPDATE) SELECT * FROM a;', executionType: 'LISTING' },
+      { sql: "WITH a AS (SELECT 'delete from t') SELECT * FROM a;", executionType: 'LISTING' },
+    ].forEach(({ sql, executionType }) => {
+      it(`should identify "${sql}" as ${executionType}`, () => {
+        const actual = parse(sql, true, 'psql');
+        expect(actual.body.length).to.eql(1);
+        expect(actual.body[0].type).to.eql('SELECT');
+        expect(actual.body[0].executionType).to.eql(executionType);
+      });
+    });
+
     it('should parse "EXPLAIN SELECT * FROM (SELECT analyze FROM t) x;" as EXPLAIN', () => {
       const actual = parse('EXPLAIN SELECT * FROM (SELECT analyze FROM t) x;', true, 'psql');
       expect(actual.body.length).to.eql(1);

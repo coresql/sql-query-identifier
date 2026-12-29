@@ -157,6 +157,8 @@ const blockOpeners: Record<Dialect, string[]> = {
   snowflake: ['DECLARE', 'BEGIN', 'CASE', 'LOOP', 'IF', 'WHILE', 'FOR', 'REPEAT'],
 };
 
+const CTE_BODY_STATEMENTS = ['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'MERGE'];
+
 interface ParseOptions {
   isStrict: boolean;
   dialect: Dialect;
@@ -209,9 +211,11 @@ export function parse(
     isCte: boolean;
     asSeen: boolean;
     statementEnd: boolean;
-    parens: 0;
+    parens: number;
     state: State;
     params: Array<string>;
+    bodyStatement?: string;
+    modifies: boolean;
   } = {
     isCte: false,
     asSeen: false,
@@ -219,6 +223,7 @@ export function parse(
     parens: 0,
     state: topLevelState,
     params: [],
+    modifies: false,
   };
 
   const ignoreOutsideBlankTokens = ['whitespace', 'comment-inline', 'comment-block', 'semicolon'];
@@ -261,6 +266,8 @@ export function parse(
         cteState.asSeen = false;
         cteState.statementEnd = false;
         cteState.parens = 0;
+        cteState.bodyStatement = undefined;
+        cteState.modifies = false;
       } else if (cteState.isCte && !cteState.statementEnd) {
         if (cteState.asSeen) {
           if (token.value === '(') {
@@ -269,6 +276,16 @@ export function parse(
             cteState.parens--;
             if (cteState.parens === 0) {
               cteState.statementEnd = true;
+            }
+          } else if (
+            cteState.parens === 1 &&
+            !cteState.bodyStatement &&
+            CTE_BODY_STATEMENTS.includes(token.value.toUpperCase())
+          ) {
+            // Only the first one counts: SELECT ... FOR UPDATE does not write.
+            cteState.bodyStatement = token.value.toUpperCase();
+            if (cteState.bodyStatement !== 'SELECT') {
+              cteState.modifies = true;
             }
           }
         } else if (token.value.toUpperCase() === 'AS') {
@@ -280,6 +297,7 @@ export function parse(
       } else if (cteState.isCte && cteState.statementEnd && token.value === ',') {
         cteState.asSeen = false;
         cteState.statementEnd = false;
+        cteState.bodyStatement = undefined;
 
         topLevelStatement.tokens.push(token);
         prevState = tokenState;
@@ -302,11 +320,14 @@ export function parse(
         if (cteState.isCte) {
           statementParser.getStatement().start = cteState.state.start;
           statementParser.getStatement().isCte = true;
+          statementParser.getStatement().cteModifies = cteState.modifies;
           statementParser.getStatement().parameters.push(...cteState.params);
           cteState.params = [];
           cteState.isCte = false;
           cteState.asSeen = false;
           cteState.statementEnd = false;
+          cteState.bodyStatement = undefined;
+          cteState.modifies = false;
         }
       }
 
@@ -448,9 +469,6 @@ function createStatementParserByToken(
       case 'REVOKE':
         return createRevokeStatementParser(options);
       case 'EXPLAIN':
-        if (nextToken.value.toUpperCase() === 'ANALYZE') {
-          return createExplainAnalyzeStatementParser(options);
-        }
         return createExplainStatementParser(options);
       case 'DESCRIBE':
       case 'DESC':
@@ -819,10 +837,6 @@ function createExplainStatementParser(options: ParseOptions) {
   return createSingleKeywordStatementParser(options, 'EXPLAIN', ['EXPLAIN']);
 }
 
-function createExplainAnalyzeStatementParser(options: ParseOptions) {
-  return createSingleKeywordStatementParser(options, 'EXPLAIN_ANALYZE', ['EXPLAIN']);
-}
-
 function createDescribeStatementParser(options: ParseOptions) {
   return createSingleKeywordStatementParser(options, 'DESCRIBE', ['DESCRIBE', 'DESC']);
 }
@@ -1017,14 +1031,6 @@ function createUnknownStatementParser(options: ParseOptions) {
   return stateMachineStatementParser(statement, steps, options);
 }
 
-// States for scanning a PostgreSQL-style parenthesized EXPLAIN option list:
-// EXPLAIN (ANALYZE, BUFFERS) DELETE ...
-const enum ExplainOptionsState {
-  NONE = 0, // Not seen yet, expecting '(' right after EXPLAIN
-  INSIDE_PARENS = 1, // Inside the option list, looking for ANALYZE
-  DONE = 2, // Option list finished, or there was none
-}
-
 function stateMachineStatementParser(
   statement: Statement,
   steps: Step[],
@@ -1040,9 +1046,8 @@ function stateMachineStatementParser(
 
   let openBlocks = 0;
   let parensDepth = 0;
-
-  let explainOptionsState = ExplainOptionsState.NONE;
   let explainOptionsDepth = 0;
+  let explainOptionsEnded = false;
 
   const columnParser = new ColumnParser(dialect);
   const tableParser = new TableParser(dialect);
@@ -1240,36 +1245,28 @@ function stateMachineStatementParser(
         sawFrom = true;
       }
 
-      // `EXPLAIN (ANALYZE ...)` executes the statement just like `EXPLAIN ANALYZE ...`.
-      // The option list must directly follow the EXPLAIN keyword. ANALYZE may take a
-      // boolean argument, and `ANALYZE FALSE` / `OFF` / `0` turns it off.
-      if (statement.type === 'EXPLAIN' && explainOptionsState !== ExplainOptionsState.DONE) {
-        if (explainOptionsState === ExplainOptionsState.NONE) {
-          if (
-            token.value === '(' &&
-            prevNonWhitespaceToken?.type === 'keyword' &&
-            prevNonWhitespaceToken.value.toUpperCase() === 'EXPLAIN'
-          ) {
-            explainOptionsState = ExplainOptionsState.INSIDE_PARENS;
-            explainOptionsDepth = 1;
-          } else if (prevNonWhitespaceToken) {
-            explainOptionsState = ExplainOptionsState.DONE;
-          }
-        } else if (token.value === '(') {
-          explainOptionsDepth++;
-        } else if (token.value === ')') {
-          explainOptionsDepth--;
-          if (explainOptionsDepth === 0) {
-            explainOptionsState = ExplainOptionsState.DONE;
+      // ANALYZE only counts as an option: EXPLAIN SELECT analyze FROM t does not run anything.
+      if (
+        statement.type === 'EXPLAIN' &&
+        !explainOptionsEnded &&
+        !['comment-inline', 'comment-block'].includes(token.type)
+      ) {
+        const value = token.value.toUpperCase();
+        const nextValue = nextToken.value.toUpperCase();
+        if (['ANALYZE', 'ANALYSE'].includes(value)) {
+          if (!['FALSE', 'OFF', '0', "'FALSE'", "'OFF'", "'0'"].includes(nextValue)) {
+            statement.type = 'EXPLAIN_ANALYZE';
+            statement.executionType = EXECUTION_TYPES.EXPLAIN_ANALYZE;
           }
         } else if (
-          explainOptionsDepth === 1 &&
-          token.value.toUpperCase() === 'ANALYZE' &&
-          !['FALSE', 'OFF', '0', "'FALSE'", "'OFF'", "'0'"].includes(nextToken.value.toUpperCase())
+          value === '(' &&
+          (explainOptionsDepth > 0 || !['(', 'SELECT', 'WITH'].includes(nextValue))
         ) {
-          statement.type = 'EXPLAIN_ANALYZE';
-          statement.executionType = 'MODIFICATION';
-          explainOptionsState = ExplainOptionsState.DONE;
+          explainOptionsDepth++;
+        } else if (value === ')' && explainOptionsDepth > 0) {
+          explainOptionsDepth--;
+        } else if (explainOptionsDepth === 0) {
+          explainOptionsEnded = true;
         }
       }
 
@@ -1450,6 +1447,10 @@ function stateMachineStatementParser(
         statement.type && EXECUTION_TYPES[statement.type]
           ? EXECUTION_TYPES[statement.type]
           : 'UNKNOWN';
+
+      if (statement.cteModifies && statement.executionType === 'LISTING') {
+        statement.executionType = 'MODIFICATION';
+      }
 
       if (currentStep.postCanGoToNext(token)) {
         currentStepIndex++;
